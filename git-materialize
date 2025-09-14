@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+
+git::materialize() {
+    read -rd '' man <<'EOF'
+Usage: git materialize [<options>] <mask>
+    -f, --[no-]fetch     Fetch from remote
+                            Default: `origin'
+                            Ignored if
+                                -p
+                                -h
+                            Error if
+                                -d
+    -p, --[no-]prune     Fetch from remote
+                         and prune
+                         deleted branches
+                            Default: `origin'
+                            Ignored if
+                                -h
+                            Error if
+                                -d
+    -d, --[no-]dry-run   Show creating branches
+                            Ignored if
+                                -h
+                            Error if
+                                -f
+                                -p
+    -q, --[no-]quiet     Minimal output
+                            Ignored if
+                                -d
+                                -h
+    -v, --[no-]verbose   Verbose output
+                            Ignored if
+                                -h
+    -r, --remote <name>  Specifies remote
+                            Default: `remote'
+                            Enable
+                                -f
+                            Requires
+                                -f || -p
+    -h                   Show help
+EOF
+
+    if [[ $# -eq 0 ]]; then
+        echo "$man"
+        return 0
+    fi
+    
+    local fetch=0 prune=0 dry=0 quiet=0 verbose=0
+    local remote="origin"
+    local mask=""
+    local seen_mask=0 seen_remote=0
+
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --fetch)       fetch=1   ;;
+            --prune)       prune=1   ;;
+            --dry-run)     dry=1     ;;
+            --quiet)       quiet=1   ;;
+            --verbose)     verbose=1 ;;
+            --no-fetch)    fetch=0   ;;
+            --no-prune)    prune=0   ;;
+            --no-dry-run)  dry=0     ;;
+            --no-quiet)    quiet=0   ;; 
+            --no-verbose)  verbose=0 ;;
+            --remote)
+                shift
+                if [[ -z "$1" || "$1" == -* ]]; then
+                    echo "Error: \`--remote' requires an argument" >&2
+                    echo "$man"
+                    return 1
+                fi
+                remote="$1" 
+                seen_remote=1 ;;
+            -[!-]*)
+#echo "$1"
+                letters="${1:1}"
+#echo "$letters"
+                for (( i=0; i<${#letters}; i++ )); do
+                    c="${letters:i:1}"
+#echo "$c"
+                    case "$c" in
+                        f) fetch=1 ;;
+                        p) prune=1 ;;
+                        d) dry=1 ;;
+                        q) quiet=1 ;;
+                        v) verbose=1 ;;
+                        r)
+                            shift
+                            if [[ -z "$1" || "$1" == -* ]]; then
+                                echo "Error: \`-r' requires an argument" >&2
+                                echo "$man"
+                                return 1
+                            fi
+                            
+                            remote="$1"
+                            seen_remote=1
+                            break ;;
+                        h) 
+                            echo "Create local branches from matching remote branches."
+                            echo
+                            echo "$man"
+                            return 0 ;;
+                        *)
+                            echo "Unknown option: -$c" >&2;
+                            echo "$man"
+                            return 1 ;;
+                    esac
+                done
+                ;;
+            -*)
+#echo "$1"
+                echo "Unknown option: \`$1'" >&2
+                echo "$man"
+                return 1
+                ;;
+            *)
+                if [[ $seen_mask -eq 1 ]]; then
+                    echo "Error: too much args provided" >&2
+                    echo "$man"
+                    return 1
+                fi
+                mask="$1"
+                seen_mask=1
+                ;;
+            esac
+        shift
+    done
+
+    if [[ -z "$mask" ]]; then
+        echo "Error: no \`<mask>' provided" >&2
+        echo "$man"
+        return 1
+    fi
+    
+    if [[ $prune -eq 1 && $fetch -eq 1 ]]; then
+        fetch=0
+        [[ $verbose -eq 1 ]] && echo "-f forced false"
+    fi
+    
+    if [[ $dry -eq 1 ]]; then
+        if [[ $fetch -eq 1 || $prune -eq 1 ]]; then
+            echo "Error: incompatible flags with \`-d'" >&2
+            echo "$man"
+            return 1
+        fi
+        
+        if [[ $quiet -eq 1 ]]; then
+            quiet=0
+            [[ $verbose -eq 1 ]] && echo "-q forced false"
+        fi
+    fi
+    
+    if [[ $seen_remote -eq 1 && $prune -eq 0 && $fetch -eq 0 ]]; then
+        fetch=1
+        [[ $verbose -eq 1 ]] && echo "-f forced true"
+    fi
+    
+    if [[ $prune -eq 1 ]]; then
+        if [[ $verbose -eq 1 ]]; then
+            git fetch "$remote" --prune --verbose
+        else
+            git fetch "$remote" --prune --quiet
+        fi
+    elif [[ $fetch -eq 1 ]]; then
+        if [[ $verbose -eq 1 ]]; then
+            git fetch "$remote" --verbose
+#echo "s"
+        else
+            git fetch "$remote" --quiet
+        fi
+    fi
+
+    mapfile -t refs < <(
+        git branch -r --list "$remote/$mask" \
+        | sed '/->/d' \
+        | sed 's/^[[:space:]]*//')
+
+    if [[ ${#refs[@]} -eq 0 ]]; then
+        [[ $quiet -ne 1 ]] && echo "No matching remote branches on \`$remote' by \`$mask'"
+        return 0
+    fi
+
+    if [[ $verbose -eq 1 ]]; then
+        echo "Found:"
+        printf "  %s\n" "${refs[@]}"
+    fi
+    
+    for i in "${!refs[@]}"; do
+        refs[$i]="${refs[$i]#$remote/}"
+    done
+
+    local exists=0
+    for r in "${refs[@]}"; do
+        if [[ $verbose -eq 1 ]]; then
+            git show-ref --verify "refs/heads/$r"
+        else
+            git show-ref --verify --quiet "refs/heads/$r"
+        fi
+        
+        if [[ $? -eq 0 ]]; then
+            [[ $quiet -ne 1 ]] && echo "$r skipped"
+            continue
+        fi
+        
+        if [[ $dry -ne 0 ]]; then
+            if [[ $verbose -eq 1 ]]; then
+                git branch --track "$r" "$remote/$r" --verbose
+            else
+                git branch --track "$r" "$remote/$r" --quiet
+            fi
+        fi
+
+        [[ $? -eq 0 && $quiet -eq 0 ]] && echo "$r materialized"
+    done
+}
+
+git::materialize "$@"
