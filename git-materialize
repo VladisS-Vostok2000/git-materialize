@@ -4,7 +4,6 @@ git::materialize() {
     read -rd '' man <<'EOF'
 Usage: git materialize [<options>] <mask>
     -f, --[no-]fetch     Fetch from remote
-                            Default: `origin'
                             Ignored if
                                 -p
                                 -h
@@ -13,7 +12,6 @@ Usage: git materialize [<options>] <mask>
     -p, --[no-]prune     Fetch from remote
                          and prune
                          deleted branches
-                            Default: `origin'
                             Ignored if
                                 -h
                             Error if
@@ -32,7 +30,7 @@ Usage: git materialize [<options>] <mask>
                             Ignored if
                                 -h
     -r, --remote <name>  Specifies remote
-                            Default: `remote'
+                            Default: `origin'
                             Enable
                                 -f
                             Requires
@@ -203,7 +201,7 @@ EOF
             continue
         fi
         
-        if [[ $dry -ne 0 ]]; then
+        if [[ $dry -ne 1 ]]; then
             if [[ $verbose -eq 1 ]]; then
                 git branch --track "$r" "$remote/$r" --verbose
             else
